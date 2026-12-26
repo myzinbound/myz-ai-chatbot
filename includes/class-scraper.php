@@ -180,10 +180,24 @@ class MYZ_Chatbot_Scraper {
      * HTMLからメインコンテンツのテキストを抽出
      */
     private static function html_to_text($html) {
-        // script, style, nav, footer, header タグを除去
-        $html = preg_replace('/<script[^>]*>.*?<\/script>/is', '', $html);
-        $html = preg_replace('/<style[^>]*>.*?<\/style>/is', '', $html);
-        $html = preg_replace('/<nav[^>]*>.*?<\/nav>/is', '', $html);
+        // HTMLコメント・script・style を、先に始まったものから順に1回で除去する（v5.27.6）。
+        // 以前は style を単独の正規表現で消していたため、HTMLコメントの中に「<style>」という
+        // 文字があると、コメントの途中から次の </style> までが消えて「-->」が無くなり、
+        // 残った「<!--」のせいで strip_tags が次のコメントまで本文を捨てていた
+        // （本文にコメントの無いページは丸ごと学習されなかった・会社サイト /ai-it で発覚）。
+        // 1回で左から見るので、コメントの中の <style> はコメントとして、
+        // script の中の「<!--」は script として消える（ブラウザの読み方と同じ）。
+        // 「.*?」を使わない書き方にしてあるのは、1つの script や style が大きい時（約100万字超）に
+        // 正規表現が失敗してページ全体が空になるのを避けるため。
+        $html = self::replace_or_keep(
+            '/<!--[^-]*+(?:-(?!->)[^-]*+)*+-->'
+            . '|<script\b[^>]*>[^<]*+(?:<(?!\/script\s*>)[^<]*+)*+<\/script\s*>'
+            . '|<style\b[^>]*>[^<]*+(?:<(?!\/style\s*>)[^<]*+)*+<\/style\s*>/i',
+            '',
+            $html
+        );
+        // nav を除去
+        $html = self::replace_or_keep('/<nav\b[^>]*>[^<]*+(?:<(?!\/nav\s*>)[^<]*+)*+<\/nav\s*>/i', '', $html);
 
         // 改行を保持するタグ
         $html = preg_replace('/<(br|\/p|\/div|\/h[1-6]|\/li|\/tr)[^>]*>/i', "\n", $html);
@@ -206,6 +220,15 @@ class MYZ_Chatbot_Scraper {
         }
 
         return $text;
+    }
+
+    /**
+     * preg_replace が失敗（null）した時は元の文字列をそのまま返す（v5.27.6）。
+     * 失敗するとページ全体が空になり、黙って学習から抜けるため。
+     */
+    private static function replace_or_keep($pattern, $replacement, $subject) {
+        $out = preg_replace($pattern, $replacement, $subject);
+        return is_string($out) ? $out : $subject;
     }
 
     /**
